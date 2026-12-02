@@ -42,3 +42,6 @@
 *.p12
 keystore.properties
 local.properties
+
+# Agent 交接单（含本机地址/凭据，不提交）
+/AGENT_HANDOVER.md

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -51,6 +52,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import com.cmzc.xj_file.app.ui.theme.LocalModuleColors
+import com.cmzc.xj_file.app.core.i18n.tr
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -63,6 +65,8 @@ fun AppTopBar(
     onSettings: () -> Unit,
     onSort: () -> Unit = {},
     onGallery: () -> Unit = {},
+    onShell: () -> Unit = {},
+    shellEnabled: Boolean = true,
     onExtractArchive: (() -> Unit)? = null,
     onPathClick: () -> Unit,
     onScrollToTop: () -> Unit = {},
@@ -179,7 +183,7 @@ fun AppTopBar(
                 ) {
                     if (onExtractArchive != null) {
                         DropdownMenuItem(
-                            text = { Text("解压全部") },
+                            text = { Text(tr("解压全部")) },
                             onClick = {
                                 showMoreMenu = false
                                 onExtractArchive()
@@ -187,20 +191,7 @@ fun AppTopBar(
                         )
                     }
                     DropdownMenuItem(
-                        text = { Text("排列方式") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Sort,
-                                contentDescription = null
-                            )
-                        },
-                        onClick = {
-                            showMoreMenu = false
-                            onSort()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("任务") },
+                        text = { Text(tr("任务")) },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.Check,
@@ -213,7 +204,7 @@ fun AppTopBar(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("设置") },
+                        text = { Text(tr("设置")) },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.Settings,
@@ -225,9 +216,22 @@ fun AppTopBar(
                             onSettings()
                         }
                     )
-                    // 放最后：相册是"看内容"的入口，排在任务/设置这类系统入口之后
+                    // 用户定的顺序：排列方式是「看内容」的工具，排在任务/设置之后
                     DropdownMenuItem(
-                        text = { Text("类相册视图") },
+                        text = { Text(tr("排列方式")) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Sort,
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            showMoreMenu = false
+                            onSort()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(tr("类相册视图")) },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Filled.PhotoLibrary,
@@ -237,6 +241,21 @@ fun AppTopBar(
                         onClick = {
                             showMoreMenu = false
                             onGallery()
+                        }
+                    )
+                    // 以后新增的菜单项一律往这里加（用户要求：默认往下加，顺序不再插队）
+                    DropdownMenuItem(
+                        text = { Text(tr("发送命令")) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Terminal,
+                                contentDescription = null
+                            )
+                        },
+                        enabled = shellEnabled,
+                        onClick = {
+                            showMoreMenu = false
+                            onShell()
                         }
                     )
                 }

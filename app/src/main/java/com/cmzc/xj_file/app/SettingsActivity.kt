@@ -60,9 +60,13 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.cmzc.xj_file.app.core.settings.ColorModule
+import com.cmzc.xj_file.app.core.i18n.tr
 import com.cmzc.xj_file.app.ui.settings.AppearancePage
+import com.cmzc.xj_file.app.ui.settings.BuiltInKeyboardPage
 import com.cmzc.xj_file.app.ui.settings.ColorModePage
 import com.cmzc.xj_file.app.ui.settings.ExperimentalPage
+import com.cmzc.xj_file.app.ui.settings.HelpPage
+import com.cmzc.xj_file.app.ui.settings.LanguagePage
 import com.cmzc.xj_file.app.ui.settings.ModuleColorPage
 import com.cmzc.xj_file.app.ui.settings.ModuleColorsPage
 import com.cmzc.xj_file.app.ui.settings.OpenSourceCatalog
@@ -112,6 +116,11 @@ private sealed interface SettingsScreen {
         override val title = "模块颜色"
     }
 
+    /** 只影响外显文字的语言选择。 */
+    data object Language : SettingsScreen {
+        override val title = "语言"
+    }
+
     data class ModuleColor(val module: ColorModule) : SettingsScreen {
         override val title: String get() = module.title
     }
@@ -120,8 +129,16 @@ private sealed interface SettingsScreen {
         override val title = "实验性内容"
     }
 
+    data object Keyboard : SettingsScreen {
+        override val title = "内置键盘"
+    }
+
     data object Notification : SettingsScreen {
         override val title = "通知"
+    }
+
+    data object Help : SettingsScreen {
+        override val title = "帮助"
     }
 
     data object About : SettingsScreen {
@@ -144,14 +161,17 @@ private fun parentOf(screen: SettingsScreen): SettingsScreen? = when (screen) {
     SettingsScreen.KeepAlive,
     SettingsScreen.Appearance,
     SettingsScreen.Experimental,
+    SettingsScreen.Keyboard,
     SettingsScreen.Notification,
+    SettingsScreen.Help,
     SettingsScreen.About,
     SettingsScreen.OpenSource -> SettingsScreen.Root
 
     is SettingsScreen.OpenSourceDetail -> SettingsScreen.OpenSource
 
     SettingsScreen.ColorMode,
-    SettingsScreen.ModuleColors -> SettingsScreen.Appearance
+    SettingsScreen.ModuleColors,
+    SettingsScreen.Language -> SettingsScreen.Appearance
 
     is SettingsScreen.ModuleColor -> SettingsScreen.ModuleColors
 }
@@ -212,7 +232,7 @@ private fun SettingsScreen() {
             TopAppBar(
                 title = {
                     Text(
-                        text = screen.title,
+                        text = tr(screen.title),
                         modifier = Modifier.clickable(
                             // 关掉水波纹：彩蛋不该在点的时候给出反馈
                             indication = null,
@@ -260,15 +280,19 @@ private fun SettingsScreen() {
                     SettingsScreen.KeepAlive -> KeepAlivePage()
                     SettingsScreen.Appearance -> AppearancePage(
                         onOpenColorMode = { go(SettingsScreen.ColorMode) },
-                        onOpenModuleColors = { go(SettingsScreen.ModuleColors) }
+                        onOpenModuleColors = { go(SettingsScreen.ModuleColors) },
+                        onOpenLanguage = { go(SettingsScreen.Language) }
                     )
+                    SettingsScreen.Language -> LanguagePage()
                     SettingsScreen.ColorMode -> ColorModePage()
                     SettingsScreen.ModuleColors -> ModuleColorsPage(
                         onOpenModule = { go(SettingsScreen.ModuleColor(it)) }
                     )
                     is SettingsScreen.ModuleColor -> ModuleColorPage(target.module)
                     SettingsScreen.Experimental -> ExperimentalPage()
+                    SettingsScreen.Keyboard -> BuiltInKeyboardPage()
                     SettingsScreen.Notification -> NotificationPage()
+                    SettingsScreen.Help -> HelpPage()
                     SettingsScreen.About -> AboutPage()
                     SettingsScreen.OpenSource -> OpenSourcePage(
                         onOpenDetail = { id -> go(SettingsScreen.OpenSourceDetail(id)) }
@@ -301,6 +325,12 @@ private fun SettingsHome(onOpen: (SettingsScreen) -> Unit) {
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         SettingsEntry(
+            title = "内置键盘",
+            subtitle = "按下震动与终端滚动灵敏度",
+            onClick = { onOpen(SettingsScreen.Keyboard) }
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        SettingsEntry(
             title = "实验性内容",
             subtitle = "尚未稳定的功能（下拉刷新等）",
             onClick = { onOpen(SettingsScreen.Experimental) }
@@ -310,6 +340,12 @@ private fun SettingsHome(onOpen: (SettingsScreen) -> Unit) {
             title = "通知",
             subtitle = "传输进度通知的权限与开关",
             onClick = { onOpen(SettingsScreen.Notification) }
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        SettingsEntry(
+            title = "帮助",
+            subtitle = "使用教程，以及 Windows 开启 OpenSSH 的步骤",
+            onClick = { onOpen(SettingsScreen.Help) }
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         SettingsEntry(
@@ -342,13 +378,13 @@ private fun SettingsEntry(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = title,
+                text = tr(title),
                 fontSize = 16.sp,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = subtitle,
+                text = tr(subtitle),
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

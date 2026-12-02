@@ -14,8 +14,8 @@ android {
         applicationId = "com.cmzc.xj_file.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 180810042
-        versionName = "6.0.1.180810042"
+        versionCode = 181250281
+        versionName = "6.2.0.181250281"
     }
 
     // release 签名。密码只从 local.properties 或环境变量读取，
@@ -74,9 +74,15 @@ android {
 }
 
 // ★ 关键：统一 BouncyCastle 到 bcprov-jdk18on 一个分支，避免 Duplicate class
+// ★ SLF4J 必须和绑定版本对齐：jcifs-ng 会把 slf4j-api 抬到 2.0.9，但工程只有
+//   1.7.36 的 slf4j-android 绑定。2.x 用 ServiceLoader 找 SLF4JServiceProvider，
+//   1.7 的 StaticLoggerBinder 不会被识别 → 运行期是 NOP logger，SMBJ/jcifs 的日志全丢。
+//   已核实 jcifs-ng 2.1.10 / smbj 0.13.0 / asn-one 0.6.0 只调用 LoggerFactory 与
+//   Logger（1.7 就有的 API），没有引用 org.slf4j.spi / org.slf4j.event，所以压回 1.7 安全。
 configurations.all {
     resolutionStrategy {
         force("org.bouncycastle:bcprov-jdk18on:1.77")
+        force("org.slf4j:slf4j-api:1.7.36")
     }
     exclude(group = "org.bouncycastle", module = "bcprov-jdk15to18")
 }

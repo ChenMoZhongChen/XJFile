@@ -8,7 +8,7 @@
 
 > 一个为 Android 设计的双栏文件管理器：本地存储、SMB、SFTP，压缩包、PDF、图片、音视频内置查看，CD/DVD/BD/M-DISC 探测，窗口化大文本编辑，以及可恢复的传输队列。
 
-![Version](https://img.shields.io/badge/version-6.0.1.180810042-2C6FDB)
+![Version](https://img.shields.io/badge/version-6.2.0.181250281-2C6FDB)
 ![Android](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
@@ -68,14 +68,14 @@ XJ File 是一个 Android 双栏文件管理器：把「本地文件管理」和
 
 | 项目 | 值 |
 |---|---|
-| 版本名 | `6.0.1.180810042` |
-| versionCode | `180810042` |
+| 版本名 | `6.2.0.181250281` |
+| versionCode | `181250281` |
 | 包名 | `com.cmzc.xj_file.app` |
 | 最低系统 | Android 10（API 29） |
 | 目标 SDK | 34 |
 | 编译 SDK | 34 |
-| 当前 Release | `XJFile-6.0.1.180810042-release.apk` |
-| Release SHA-256 | `A6CD10ED90275CE37FB8F6840A18EDA07067822C19CB7F7EBBD9D242C507CDF5` |
+| 当前 Release | `XJFile-6.2.0.181250281-release.apk` |
+| Release SHA-256 | `1D04F3A703AE0E81CD8560518A0A5FBAB6F2A05ED23712F809B7F78C18B87AA3` |
 
 GitHub Releases：
 
@@ -491,7 +491,14 @@ SMB/SFTP 连接配置保存在本机，不随 APK 或源码包分发。
 - **SMB/SFTP 图标读取**：依赖服务端偏移读；不支持偏移读的协议实现会回退默认图标；
 - **光盘探测**：需要 PC 侧脚本和 SFTP 连接，不是 Android 直连光驱；
 - **传输恢复**：恢复后移动任务的删源收尾已补上；如果用户在恢复期间移除或取消任务，会保留源文件；
-- **大文本跨页**：通过并页实现跨页拖选/光标，跨页后页数会减少，适合选择而不是长期保持分页。
+- **大文本跨页**：通过并页实现跨页拖选/光标，跨页后页数会减少，适合选择而不是长期保持分页；
+- **全文件访问权限**：应用需要 `MANAGE_EXTERNAL_STORAGE` 才能管理任意目录（这是文件管理器的前提）。
+  MediaStore 与分区存储的边界在这里不适用；本应用以侧载/自建仓库分发，**不上架 Google Play**
+  （若要上架，该权限需单独申报，通常会被拒）；
+- **连接密码不参与备份**：SMB / SFTP 连接配置里密码是明文存储的，因此
+  `xj_connections`、`xj_resume`、`xj_transfer_tasks` 三份数据已在
+  `res/xml/backup_rules.xml` 和 `data_extraction_rules.xml` 里排除出云备份与换机迁移；
+  其它设置（外观、排序、最近路径、快捷目录）照常备份。
 
 ---
 
@@ -516,7 +523,7 @@ Copyright (c) 2026 XJoffice ChenMoZhongChen
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 - 应用内「设置 → 关于 → 开源软件声明」
 - APK 内 `assets/licenses/`
-- 源码包：[app/src/main/assets/licenses/sources/XJFile-6.0.1.180810042-source.zip](app/src/main/assets/licenses/sources/XJFile-6.0.1.180810042-source.zip)
+- 源码包：[app/src/main/assets/licenses/sources/XJFile-6.2.0.181250281-source.zip](app/src/main/assets/licenses/sources/XJFile-6.2.0.181250281-source.zip)
 
 ### jcifs-ng
 
@@ -539,6 +546,10 @@ Copyright (c) 2026 XJoffice ChenMoZhongChen
 - XZ for Java
 - ICU4J
 - AndroidSVG
+- Guava
+- ASN.1（asn-one）
+- MBassador
+- Kotlin 标准库
 
 以及所有参与测试、反馈和提出建议的人。
 
@@ -565,7 +576,7 @@ Copyright (c) 2026 XJoffice ChenMoZhongChen
 
 > A dual-pane Android file manager for local storage, SMB, and SFTP, with built-in archive browsing, PDF/image/audio/video previews, CD/DVD/BD/M-DISC detection, a windowed large-text editor, and a recoverable transfer queue.
 
-![Version](https://img.shields.io/badge/version-6.0.1.180810042-2C6FDB)
+![Version](https://img.shields.io/badge/version-6.2.0.181250281-2C6FDB)
 ![Android](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
@@ -625,14 +636,14 @@ It is not a demo that puts everything into one list. Files are handled according
 
 | Item | Value |
 |---|---|
-| Version name | `6.0.1.180810042` |
-| versionCode | `180810042` |
+| Version name | `6.2.0.181250281` |
+| versionCode | `181250281` |
 | Package | `com.cmzc.xj_file.app` |
 | Minimum Android | Android 10 (API 29) |
 | Target SDK | 34 |
 | Compile SDK | 34 |
-| Current Release | `XJFile-6.0.1.180810042-release.apk` |
-| Release SHA-256 | `A6CD10ED90275CE37FB8F6840A18EDA07067822C19CB7F7EBBD9D242C507CDF5` |
+| Current Release | `XJFile-6.2.0.181250281-release.apk` |
+| Release SHA-256 | `1D04F3A703AE0E81CD8560518A0A5FBAB6F2A05ED23712F809B7F78C18B87AA3` |
 
 GitHub Releases:
 
@@ -1049,6 +1060,8 @@ SMB/SFTP connection settings stay on the device and are not included in the APK 
 - **Optical detection**: requires PC-side scripts and an SFTP connection, not a direct Android optical drive;
 - **Transfer restore**: restored move cleanup is implemented; if the user removes or cancels a task during restore, the source is preserved;
 - **Large-text cross-page**: implemented by merging pages; page count decreases while selecting, which is intended for selection rather than long-term pagination.
+- **All-files access**: the app needs `MANAGE_EXTERNAL_STORAGE` to manage arbitrary directories (a file manager cannot work without it). XJ File is distributed by sideload / self-hosted releases and is **not published on Google Play**; publishing there would require a separate declaration for this permission, which is normally rejected.
+- **Connection passwords are excluded from backup**: SMB / SFTP profiles store their password in plain text, so `xj_connections`, `xj_resume` and `xj_transfer_tasks` are excluded from cloud backup and device transfer in `res/xml/backup_rules.xml` and `data_extraction_rules.xml`. Other settings (appearance, sorting, recent paths, shortcuts) are still backed up.
 
 ---
 
@@ -1071,7 +1084,7 @@ Third-party components remain under their own licenses and are not re-licensed b
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 - In-app "Settings → About → Open-source notices"
 - APK `assets/licenses/`
-- Source package: [app/src/main/assets/licenses/sources/XJFile-6.0.1.180810042-source.zip](app/src/main/assets/licenses/sources/XJFile-6.0.1.180810042-source.zip)
+- Source package: [app/src/main/assets/licenses/sources/XJFile-6.2.0.181250281-source.zip](app/src/main/assets/licenses/sources/XJFile-6.2.0.181250281-source.zip)
 
 ### jcifs-ng
 
@@ -1094,6 +1107,10 @@ Thanks to the authors and maintainers of the open-source projects used here, esp
 - XZ for Java
 - ICU4J
 - AndroidSVG
+- Guava
+- ASN.1 (asn-one)
+- MBassador
+- Kotlin standard library
 
 And to everyone who tested, reported issues, or contributed suggestions.
 

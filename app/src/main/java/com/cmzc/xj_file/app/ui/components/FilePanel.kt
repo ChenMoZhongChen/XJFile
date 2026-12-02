@@ -96,6 +96,11 @@ fun FilePanel(
     onDisconnect: () -> Unit = {},
     loadThumbnail: (suspend (RemoteFile, Int) -> Bitmap?)? = null,
     panelKey: String = "default",
+    /** 实验性「统计文件夹大小」：路径 → 递归字节数 / 项数 / 正在计算的路径集合。 */
+    folderSizes: Map<String, Long> = emptyMap(),
+    folderCounts: Map<String, Int> = emptyMap(),
+    folderSizePending: Set<String> = emptySet(),
+    folderSizesEnabled: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     // 每个面板、每个路径一个独立 LazyListState，返回旧目录或退出压缩包时能恢复滚动位置
@@ -373,6 +378,10 @@ fun FilePanel(
                         selectionMode = state.selectionMode,
                         highlighted = item.path == highlightPath,
                         loadThumbnail = loadThumbnail,
+                        folderSize = folderSizes[item.path],
+                        folderCount = folderCounts[item.path],
+                        folderSizePending = item.path in folderSizePending,
+                        folderSizesEnabled = folderSizesEnabled,
                         onClick = {
                             consumeHighlight()
                             onFocus()
@@ -452,7 +461,11 @@ private fun FileRow(
     loadThumbnail: (suspend (RemoteFile, Int) -> Bitmap?)?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    onSwipeLeft: () -> Unit
+    onSwipeLeft: () -> Unit,
+    folderSize: Long? = null,
+    folderCount: Int? = null,
+    folderSizePending: Boolean = false,
+    folderSizesEnabled: Boolean = false,
 ) {
     // 文件栏的动画不受总开关影响
     val moduleColors = LocalModuleColors.current
@@ -539,7 +552,25 @@ private fun FileRow(
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (!item.isDirectory && item.size > 0) {
+                if (folderSizesEnabled && item.isDirectory) {
+                    // 实验性：文件夹递归大小 + 项数（「6.6MiB · 7项」）。没算完就显示「计算中…」，
+                    // 算不出来（没权限/断线）时退回「—」，不显示误导性的 0 B。
+                    // 加项数后文本变长，限一行、溢出省略，避免窄面板下把行高撑开。
+                    Text(
+                        text = when {
+                            folderSize != null -> {
+                                val sizeText = Formatters.formatSize(folderSize)
+                                if (folderCount != null) "$sizeText · ${folderCount}项" else sizeText
+                            }
+                            folderSizePending -> "计算中…"
+                            else -> "—"
+                        },
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (!item.isDirectory && item.size > 0) {
                     Text(
                         text = Formatters.formatSize(item.size),
                         fontSize = 10.sp,

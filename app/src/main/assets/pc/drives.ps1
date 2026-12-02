@@ -115,15 +115,15 @@ foreach ($letter in $letters) {
                         $free = Convert-ShellSize $freeText
                         $shellEmpty = $false
                         $shellMedia = $true
-                        # 光驱型号名里带 BD/DVD 时优先按型号判；否则再按容量分档。
-                        # 这样小容量数据 BD 也不会被误判成 DVD。
-                        if ($shellName -match 'BD') {
+                        # 只按容量分档，**绝不拿光驱型号当介质**：
+                        # Explorer 的显示名是 "BD-RE 驱动器 (N:) 卷标" / "DVD RW 驱动器 (M:) 卷标"，
+                        # 型号里的 BD/DVD 只说明这台机器能读什么盘，不代表里面这张盘是 BD/DVD。
+                        # 拿它判会在 BD 光驱里把任何数据盘都判成 BD（真机 BUG：N: 数据盘显示成 BD）。
+                        # 分档依据：CD 上限 900MB（99 分钟盘）、DVD 上限 17GB（DVD-18）、
+                        # BD 下限 25GB，所以 1GB / 17GB 两条线足够分开三者。
+                        if ($shellSize -ge 17GB) {
                             $media = 'bd'
-                        } elseif ($shellName -match 'DVD') {
-                            $media = 'dvd'
-                        } elseif ($shellSize -ge 25GB) {
-                            $media = 'bd'
-                        } elseif ($shellSize -ge 2GB) {
+                        } elseif ($shellSize -ge 1GB) {
                             $media = 'dvd'
                         } else {
                             $media = 'cd'

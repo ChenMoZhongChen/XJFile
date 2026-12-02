@@ -16,7 +16,7 @@ Copyright (c) 2026 XJoffice ChenMoZhongChen.
 
 XJ File 自身源码包也已随 APK 提供，用于 LGPL 的“可重新构建/重新链接”：
 
-`assets/licenses/sources/XJFile-6.0.1.180810042-source.zip`
+`assets/licenses/sources/XJFile-6.2.0.181250281-source.zip`
 
 在应用内「开源软件声明 → XJ File（本应用）」详情页可以导出；jcifs-ng
 源码包在 jcifs-ng 详情页导出。
@@ -36,11 +36,24 @@ XJ File 自身源码包也已随 APK 提供，用于 LGPL 的“可重新构建/
 | Apache Commons Compress | Apache-2.0 | Copyright 2002-2024 The Apache Software Foundation |
 | XZ for Java | Public Domain | Lasse Collin, Igor Pavlov and contributors |
 | SLF4J | MIT | Copyright (c) 2004-2024 QOS.ch |
+| Guava | Apache-2.0 | Copyright (C) The Guava Authors |
+| ASN.1 (asn-one) | Apache-2.0 | Copyright (c) Jeroen van Erp |
+| MBassador | MIT | Copyright (c) Benjamin Diedrichsen |
+| Kotlin 标准库 / JetBrains Annotations | Apache-2.0 | Copyright 2010-2024 JetBrains s.r.o. |
+
+> 上表后四行是传递依赖（Guava 经 Media3、asn-one 与 MBassador 经 SMBJ、
+> Kotlin 标准库与 JetBrains Annotations 随 Kotlin 运行时），虽然应用代码没有
+> 直接 `import`，但类会打进 APK 并参与运行，因此一并声明。
+> 详细核对过程见 [THIRD_PARTY_SUPPLEMENT.md](THIRD_PARTY_SUPPLEMENT.md)。
 
 ## 构建工具
 
 Kotlin、Gradle、Android Gradle Plugin 使用 Apache-2.0，仅用于构建，
 不随 APK 运行时分发。
+
+> 注：Kotlin 编译器与 Gradle / AGP 确实只在构建期使用；但 **Kotlin 标准库
+> （kotlin-stdlib 2.0.21）和 JetBrains Annotations 23.0.0 是运行时组件，
+> 会随 APK 分发**，已列入上表。
 
 ## LGPL 特别说明
 

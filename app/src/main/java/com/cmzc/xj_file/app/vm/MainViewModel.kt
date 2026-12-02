@@ -8,7 +8,9 @@ import com.cmzc.xj_file.app.core.fs.LocalFileSystem
 import com.cmzc.xj_file.app.core.fs.PathUtil
 import com.cmzc.xj_file.app.core.fs.RemoteFile
 import com.cmzc.xj_file.app.core.fs.RemoteFileSystem
+import com.cmzc.xj_file.app.core.fs.PtyShell
 import com.cmzc.xj_file.app.core.fs.SftpFileSystem
+import com.cmzc.xj_file.app.core.fs.ShellResult
 import com.cmzc.xj_file.app.core.fs.SmbFileSystem
 import com.cmzc.xj_file.app.core.cd.WavHeader
 import com.cmzc.xj_file.app.core.archive.ArchiveExtractor
@@ -54,7 +56,10 @@ import com.cmzc.xj_file.app.ui.ConflictItem
 import com.cmzc.xj_file.app.ui.ConflictResolution
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,6 +70,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.UUID
+import java.util.Base64
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -72,6 +78,12 @@ import kotlinx.coroutines.delay
 import java.io.File
 
 enum class PanelSide { LEFT, RIGHT }
+
+/** 「发送命令」页支持的远端 shell。 */
+enum class ShellKind(val title: String) {
+    POWERSHELL("PowerShell"),
+    CMD("CMD"),
+}
 
 data class PanelUiState(
     val sourceId: String = "local",
@@ -255,6 +267,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _lastCreated = MutableStateFlow<Pair<PanelSide, String>?>(null)
     val lastCreated: StateFlow<Pair<PanelSide, String>?> = _lastCreated.asStateFlow()
 
+    // ================= 文件夹大小（实验性） =================
+
+    /** 路径 → 递归总字节数。只缓存本次进程内算过的目录。 */
+    private val _folderSizes = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val folderSizes: StateFlow<Map<String, Long>> = _folderSizes.asStateFlow()
+
+    /** 文件夹里「文件 + 子目录」的项数，和大小一起算出来。 */
+    private val _folderCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val folderCounts: StateFlow<Map<String, Int>> = _folderCounts.asStateFlow()
+    /** 正在计算中的目录路径（UI 显示「计算中…」）。 */
+    private val _folderSizePending = MutableStateFlow<Set<String>>(emptySet())
+    val folderSizePending: StateFlow<Set<String>> = _folderSizePending.asStateFlow()
+
+    /** 每个面板同一时刻只跑一条扫描；切目录就取消上一条。 */
+    private val folderSizeJobs = mutableMapOf<PanelSide, Job>()
+
     /** 当前待处理的冲突。null 表示没有冲突。 */
     private val _conflict = MutableStateFlow<ConflictUiState?>(null)
     val conflict: StateFlow<ConflictUiState?> = _conflict.asStateFlow()
@@ -411,6 +439,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refresh(PanelSide.LEFT)
         refresh(PanelSide.RIGHT)
 
+        // 实验性「统计文件夹大小」：开关一变立刻生效。
+        // 打开 → 给两侧当前目录都排一次扫描；关掉 → 取消扫描、清空缓存，按大小排序的目录重新按 0 排。
+        viewModelScope.launch {
+            AppSettings.folderSizes.collect { on ->
+                if (!on) {
+                    folderSizeJobs.values.forEach { it.cancel() }
+                    folderSizeJobs.clear()
+                    _folderSizes.value = emptyMap()
+                    _folderCounts.value = emptyMap()
+                    resortBothIfSize()
+                } else {
+                    listOf(PanelSide.LEFT, PanelSide.RIGHT).forEach { side ->
+                        val st = stateOf(side).value
+                        if (st.items.isNotEmpty()) {
+                            maybeComputeFolderSizes(side, st.sourceId, st.currentPath, st.items)
+                        }
+                    }
+                }
+            }
+        }
+
         // 「图片与视频混着翻」可能在设置页被改（那是另一个 Activity），
         // 回来时查看页还开着，这里跟着刷新，免得用户以为开关没生效。
         viewModelScope.launch {
@@ -487,20 +536,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (allDirectories) {
             listOf(PanelSide.LEFT, PanelSide.RIGHT).forEach { target ->
                 val st = stateOf(target).value
-                val sorted = sortItems(st.items, SortSettings.specFor(st.sourceId, st.currentPath))
+                val sorted = sortItems(
+                    st.items,
+                    SortSettings.specFor(st.sourceId, st.currentPath),
+                    _folderSizes.value
+                )
                 stateOf(target).update { it.copy(items = sorted) }
             }
         } else {
-            val sorted = sortItems(state.items, SortSettings.specFor(state.sourceId, state.currentPath))
+            val sorted = sortItems(
+                state.items,
+                SortSettings.specFor(state.sourceId, state.currentPath),
+                _folderSizes.value
+            )
             stateOf(side).update { it.copy(items = sorted) }
         }
     }
 
-    private fun sortItems(items: List<RemoteFile>, spec: SortSpec): List<RemoteFile> {
+    private fun sortItems(
+        items: List<RemoteFile>,
+        spec: SortSpec,
+        folderSizes: Map<String, Long> = emptyMap(),
+    ): List<RemoteFile> {
         val byName = compareBy<RemoteFile> { it.name.lowercase() }
         val base = when (spec.field) {
             SortField.NAME -> byName
-            SortField.SIZE -> compareBy<RemoteFile> { if (it.isDirectory) 0L else it.size }.then(byName)
+            // 目录用「统计出来的递归大小」；还没算出来时按 0 排，算完会再重排一次。
+            SortField.SIZE -> compareBy<RemoteFile> {
+                if (it.isDirectory) folderSizes[it.path] ?: 0L else it.size
+            }.then(byName)
             SortField.MODIFIED -> compareBy<RemoteFile> { it.lastModified }.then(byName)
             SortField.TYPE -> compareBy<RemoteFile> {
                 if (it.isDirectory) "" else it.name.substringAfterLast('.', "").lowercase()
@@ -515,11 +579,300 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return items.sortedWith(comparator)
     }
 
+    /**
+     * 给当前目录的直接子目录算递归大小（实验性）。
+     *
+     * 只在设置里打开「统计文件夹大小」时跑；每个面板一条协程，切目录立刻取消上一条。
+     * **顺序算、不并发**：SMB/SFTP 一条连接同一时刻只该有一个读者，并发 list 会把
+     * 车道池那套记账搅乱（和缩略图串行读取同一个理由）。
+     */
+    private fun maybeComputeFolderSizes(
+        side: PanelSide,
+        sourceId: String,
+        path: String,
+        items: List<RemoteFile>,
+    ) {
+        folderSizeJobs.remove(side)?.cancel()
+        if (!AppSettings.folderSizes.value) return
+        val dirs = items.asSequence()
+            .filter { it.isDirectory }
+            .map { it.path }
+            .filter { it !in _folderSizes.value }
+            .distinct()
+            .toList()
+        if (dirs.isEmpty()) return
+        _folderSizePending.update { it + dirs }
+        folderSizeJobs[side] = viewModelScope.launch {
+            val fs = runCatching { fsFor(sourceId) }.getOrNull() ?: return@launch
+            try {
+                for (dirPath in dirs) {
+                    currentCoroutineContext().ensureActive()
+                    val stat = computeTreeStat(fs, dirPath)
+                    _folderCounts.update { it + (dirPath to stat.second) }
+                    _folderSizes.update { it + (dirPath to stat.first) }
+                    _folderSizePending.update { it - dirPath }
+                    val st = stateOf(side).value
+                    if (st.currentPath == path) {
+                        val spec = SortSettings.specFor(sourceId, path)
+                        if (spec.field == SortField.SIZE) {
+                            stateOf(side).update {
+                                it.copy(items = sortItems(it.items, spec, _folderSizes.value))
+                            }
+                        }
+                    }
+                }
+            } finally {
+                _folderSizePending.update { it - dirs.toSet() }
+            }
+        }
+    }
+
+    /**
+     * 并行统计目录：返回（总大小, 项数）。
+     *
+     * 之前是单线程递归，大目录要等很久；现在每个子目录一个协程、最多 6 个并发
+     * （SFTP 一条连接开太多通道反而更慢）。总条目数仍封顶 20 万，防止误点超大目录。
+     */
+    private suspend fun computeTreeStat(fs: RemoteFileSystem, root: String): Pair<Long, Int> {
+        val sem = kotlinx.coroutines.sync.Semaphore(6)
+        val total = java.util.concurrent.atomic.AtomicLong(0)
+        val count = java.util.concurrent.atomic.AtomicInteger(0)
+        val visited = java.util.concurrent.atomic.AtomicInteger(0)
+
+        suspend fun walk(dir: String) {
+            if (visited.get() >= 200_000) return
+            sem.acquire()
+            val children = try {
+                runCatching { fs.list(dir) }.getOrNull()
+            } finally {
+                sem.release()
+            }
+            if (children == null) return
+            val subDirs = ArrayList<String>(children.size)
+            for (c in children) {
+                // 「N项」= 里面的条目总数（文件 + 子文件夹），不是只数文件：
+                // 一个只有子目录的空壳文件夹也应该显示「0 B · 3项」，而不是「0 B · 0项」。
+                count.incrementAndGet()
+                if (c.isDirectory) {
+                    subDirs.add(c.path)
+                } else {
+                    total.addAndGet(c.size.coerceAtLeast(0L))
+                }
+            }
+            visited.addAndGet(children.size)
+            if (subDirs.isEmpty() || visited.get() >= 200_000) return
+            kotlinx.coroutines.coroutineScope {
+                subDirs.forEach { sub ->
+                    launch(kotlinx.coroutines.Dispatchers.IO) { walk(sub) }
+                }
+            }
+        }
+        walk(root)
+        return total.get() to count.get()
+    }
+
+    /** 文件夹大小缓存变了以后，只在「按大小排序」的目录上重排。 */
+    private fun resortBothIfSize() {
+        listOf(PanelSide.LEFT, PanelSide.RIGHT).forEach { side ->
+            val st = stateOf(side).value
+            val spec = SortSettings.specFor(st.sourceId, st.currentPath)
+            if (spec.field == SortField.SIZE) {
+                stateOf(side).update { it.copy(items = sortItems(it.items, spec, _folderSizes.value)) }
+            }
+        }
+    }
+
+    // ================= 发送命令（SFTP 主机） =================
+
+    /** 只有焦点栏是 SFTP 时，「发送命令」才有意义。 */
+    fun canRunShell(side: PanelSide): Boolean =
+        stateOf(side).value.sourceId.startsWith("sftp:")
+
+    // ================= 属性 → 高级（所有者/组/模式/上下文） =================
+
+    /** 高级属性编辑的目标。 */
+    data class AdvancedAttrTarget(
+        val side: PanelSide,
+        val path: String,
+        val name: String,
+        /** 列表里已有的权限串，形如 "-rw-rw----(660)"，用来预填模式。 */
+        val permission: String?,
+    )
+
+    private val _advancedAttr = MutableStateFlow<AdvancedAttrTarget?>(null)
+    val advancedAttr: StateFlow<AdvancedAttrTarget?> = _advancedAttr.asStateFlow()
+
+    /** 属性弹窗里点「高级」时调用。 */
+    fun openAdvancedAttr(side: PanelSide, path: String, name: String, permission: String?) {
+        _advancedAttr.value = AdvancedAttrTarget(side, path, name, permission)
+    }
+
+    fun closeAdvancedAttr() {
+        _advancedAttr.value = null
+    }
+
+    /**
+     * 把「高级」页填的东西落到远端。
+     *
+     * 为什么走 SSH 命令而不是 SFTP 扩展：SFTP 协议本身只有 chmod（setstat 里的 mode），
+     * chown / chcon 得靠 openssh 的扩展，JSch 不暴露 uid/gid；直接调系统命令最稳，
+     * 失败也能把 stderr（例如 "chown: command not found"，Windows 上没有这些命令）原样带回来。
+     *
+     * 空字段 = 不改这一项。所有参数都经过 shell 转义，避免路径里有空格/单引号时被拆开。
+     */
+    suspend fun applyAdvancedAttributes(
+        owner: String,
+        group: String,
+        mode: String,
+        context: String,
+    ): ShellResult =
+        withContext(Dispatchers.IO) {
+            val target = _advancedAttr.value
+                ?: return@withContext ShellResult("没有选中目标。", -1, false)
+            val fs = runCatching { fsFor(stateOf(target.side).value.sourceId) }.getOrNull()
+                as? SftpFileSystem
+                ?: return@withContext ShellResult(
+                    "只有 SFTP 连接能改所有者 / 组 / 模式 / 上下文（SMB 走的是另一套 ACL）。",
+                    -1,
+                    false
+                )
+
+            val quoted = shellQuote(fs.toRemotePath(target.path))
+            val steps = mutableListOf<String>()
+
+            val o = owner.trim()
+            val g = group.trim()
+            if (o.isNotEmpty() || g.isNotEmpty()) {
+                val spec = when {
+                    o.isNotEmpty() && g.isNotEmpty() -> "$o:$g"
+                    o.isNotEmpty() -> o
+                    else -> ":$g"
+                }
+                steps += "chown ${shellQuote(spec)} $quoted"
+            }
+            mode.trim().takeIf { it.isNotEmpty() }?.let { steps += "chmod ${shellQuote(it)} $quoted" }
+            context.trim().takeIf { it.isNotEmpty() }?.let { steps += "chcon ${shellQuote(it)} $quoted" }
+
+            if (steps.isEmpty()) {
+                return@withContext ShellResult("没有要修改的内容。", 0, false)
+            }
+
+            val log = StringBuilder()
+            for (cmd in steps) {
+                val r = runCatching { fs.execCapture(cmd, 15_000) }.getOrElse {
+                    return@withContext ShellResult(
+                        log.append("$ $cmd\n执行失败：${it.message}").toString(), -1, false
+                    )
+                }
+                log.append("$ ").append(cmd).append('\n')
+                if (r.output.isNotBlank()) log.append(r.output.trim()).append('\n')
+                if (r.exitCode != 0) {
+                    return@withContext ShellResult(
+                        log.toString().trim(), r.exitCode, r.timedOut
+                    )
+                }
+            }
+            // 改完刷新这一栏，让权限列马上变
+            runCatching { refresh(target.side, clearLastCreated = false) }
+            ShellResult(log.toString().trim().ifEmpty { "已更新" }, 0, false)
+        }
+
+    /** 单引号转义：`a'b` → `'a'\''b'`，路径里有空格、引号都不会被拆开。 */
+    private fun shellQuote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
+
+    /**
+     * 在焦点栏的 SFTP 主机上执行一条命令。
+     *
+     * - PowerShell 用 `-EncodedCommand`（UTF-16LE base64）：远端默认 shell 可能是 cmd，
+     *   直接 `-Command` 会被套娃解析一遍，`$`、引号、空格全乱；编码后没有特殊字符。
+     * - CMD 先 `chcp 65001`：不改代码页的话中文输出按 GBK 回来，这边按 UTF-8 解就是乱码。
+     */
+    suspend fun runShellCommand(
+        side: PanelSide,
+        kind: ShellKind,
+        command: String,
+        cwd: String? = null,
+    ): ShellResult =
+        withContext(Dispatchers.IO) {
+            val st = stateOf(side).value
+            val sftp = runCatching { fsFor(st.sourceId) }.getOrNull() as? SftpFileSystem
+                ?: return@withContext ShellResult("当前栏不是 SFTP 连接，不能发命令。", -1, false)
+            val remote = when (kind) {
+                ShellKind.CMD -> {
+                    // 整条塞进 cmd /c 的引号里再补 chcp：远端默认 shell 可能是 PowerShell，
+                    // 裸写 "chcp ... & cmd ..." 在 PS 里 `&` 是调用运算符，会解析错。
+                    // 目录用 `cd /d "<cwd>" &` 链在前面，让每条命令都从标签页自己的当前目录跑。
+                    val flat = command.replace("\r\n", " & ").replace("\n", " & ")
+                    val cd = if (cwd.isNullOrBlank()) "" else "cd /d \"$cwd\" & "
+                    "cmd.exe /d /s /c \"chcp 65001 >nul & $cd$flat\""
+                }
+                ShellKind.POWERSHELL -> {
+                    // 关掉 ProgressPreference：否则 PowerShell 会把进度记录以 CLIXML 写到 stderr，
+                    // 输出区会混进一大段 "#< CLIXML ..."，用户看不懂。输出统一 UTF-8。
+                    val cd = if (cwd.isNullOrBlank()) "" else
+                        "Set-Location -LiteralPath '" + cwd.replace("'", "''") + "'\n"
+                    // 把控制台宽度压到 54：不压的话 Format-Table 按 120 列排版，
+                    // 手机上换行后列会散成两三行（真机 `dir` 就是这样）。
+                    // 注意顺序：先 WindowSize 再 BufferSize，反着设会报「尺寸太大或太小」。
+                    val width = "try { \$Host.UI.RawUI.WindowSize = New-Object " +
+                        "System.Management.Automation.Host.Size(54,30); " +
+                        "\$Host.UI.RawUI.BufferSize = New-Object " +
+                        "System.Management.Automation.Host.Size(54,3000) } catch { }\n"
+                    val script = "\$ProgressPreference='SilentlyContinue'\n" +
+                        "[Console]::OutputEncoding=[Text.Encoding]::UTF8\n" + width + cd + command
+                    val b64 = Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE))
+                    "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $b64"
+                }
+            }
+            // 单条命令给 60 秒：长命令够用，又不至于让 UI 无限转圈
+            sftp.execCapture(remote, 60_000)
+        }
+
+    /**
+     * 问远端的默认目录（= C:\Users\<当前账户>）。
+     *
+     * 不猜连接用户名：SFTP 账户名和 Windows 账户名不一定一致，直接问 `%USERPROFILE%` /
+     * `$env:USERPROFILE` 最稳。解析失败返回 null，终端就退化成「不显示路径」。
+     */
+    suspend fun queryDefaultCwd(side: PanelSide, kind: ShellKind): String? {
+        val cmd = if (kind == ShellKind.POWERSHELL) "\$env:USERPROFILE" else "echo %USERPROFILE%"
+        val out = runCatching { runShellCommand(side, kind, cmd, cwd = null) }.getOrNull() ?: return null
+        return out.output.lineSequence()
+            .map { it.trim().trim('"') }
+            .lastOrNull { Regex("^[A-Za-z]:\\\\").containsMatchIn(it) }
+    }
+
+    /**
+     * 打开一条带 PTY 的交互式 shell（终端标签页用）。
+     *
+     * 走 SFTP 那条连接自己的 SSH 会话，认证/主机都用已保存的连接，不再单独建连。
+     * 直接 exec 选中的 shell：不经过服务器默认 shell，屏幕上不会有多余的 banner。
+     */
+    suspend fun openPtyShell(
+        side: PanelSide,
+        cols: Int,
+        rows: Int,
+        kind: ShellKind,
+    ): PtyShell? {
+        val st = stateOf(side).value
+        val sftp = runCatching { fsFor(st.sourceId) }.getOrNull() as? SftpFileSystem ?: return null
+        val command = if (kind == ShellKind.POWERSHELL) "powershell.exe" else "cmd.exe"
+        return sftp.openPtyShell(cols, rows, command)
+    }
+
     fun refresh(side: PanelSide, clearLastCreated: Boolean = true) {
         val s = stateOf(side).value
         // 手动刷新必须绕过磁盘清单的 30 秒缓存：刚插/刚换碟时用户按刷新就是要重新探测。
         if (s.sourceId.startsWith("sftp:")) {
             DriveProbe.invalidate(s.sourceId)
+        }
+        // 文件夹大小也一并作废：手动刷新就是要重算，不能一直吃缓存
+        if (AppSettings.folderSizes.value) {
+            val dirs = s.items.filter { it.isDirectory }.map { it.path }.toSet()
+            if (dirs.isNotEmpty()) {
+                _folderSizes.update { it - dirs }
+                _folderCounts.update { it - dirs }
+            }
         }
         load(
             side, s.sourceId, s.sourceLabel, s.currentPath,
@@ -616,7 +969,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val fs = fsFor(sourceId)
-                val items = sortItems(fs.list(path), SortSettings.specFor(sourceId, path))
+                val items = sortItems(
+                    fs.list(path),
+                    SortSettings.specFor(sourceId, path),
+                    _folderSizes.value
+                )
                 val parent = if (PathUtil.isRemote(path)) PathUtil.remoteParent(path)
                 else PathUtil.localParent(path)
                 flow.update { st ->
@@ -643,6 +1000,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
                 maybeProbeDrives(side, sourceId, path)
+                // 实验性：目录一出来就排一次文件夹大小扫描（开关关着直接返回）
+                maybeComputeFolderSizes(side, sourceId, path, items)
                 anchorBySide.remove(side)
             } catch (t: Throwable) {
                 flow.update {

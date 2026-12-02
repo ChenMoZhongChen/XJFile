@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -55,6 +56,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cmzc.xj_file.app.core.settings.AppColorMode
 import com.cmzc.xj_file.app.core.settings.AppSettings
+import com.cmzc.xj_file.app.core.i18n.tr
+import com.cmzc.xj_file.app.core.term.KeyHaptics
 import com.cmzc.xj_file.app.core.settings.ColorModule
 import com.cmzc.xj_file.app.ui.theme.LocalAppDarkTheme
 import com.cmzc.xj_file.app.ui.theme.LocalModuleColors
@@ -66,11 +69,13 @@ import com.cmzc.xj_file.app.ui.theme.LocalModuleColors
 @Composable
 fun AppearancePage(
     onOpenColorMode: () -> Unit,
-    onOpenModuleColors: () -> Unit
+    onOpenModuleColors: () -> Unit,
+    onOpenLanguage: () -> Unit
 ) {
     val animations by AppSettings.animations.collectAsStateWithLifecycle()
     val mode by AppSettings.colorMode.collectAsStateWithLifecycle()
     val moduleOverrides by AppSettings.moduleColors.collectAsStateWithLifecycle()
+    val language by AppSettings.language.collectAsStateWithLifecycle()
 
     Column(
         modifier = Modifier
@@ -86,7 +91,8 @@ fun AppearancePage(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         NavigationRow(
             title = "颜色模式",
-            subtitle = "当前：${mode.title}",
+            // 这一行是拼出来的，不能整句查表：前缀和模式名分别翻
+            subtitle = tr("当前：") + tr(mode.title),
             onClick = onOpenColorMode
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -94,6 +100,13 @@ fun AppearancePage(
             title = "模块颜色",
             subtitle = moduleColorSummary(moduleOverrides),
             onClick = onOpenModuleColors
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        NavigationRow(
+            title = "语言",
+            // 副标题直接显示当前选中的语言名，不用翻译
+            subtitle = language.displayName,
+            onClick = onOpenLanguage
         )
         Spacer(Modifier.height(24.dp))
     }
@@ -109,6 +122,7 @@ fun ExperimentalPage() {
     val m3Palette by AppSettings.m3Palette.collectAsStateWithLifecycle()
     val mediaIsolation by AppSettings.mediaIsolation.collectAsStateWithLifecycle()
     val fileIconColors by AppSettings.fileIconColors.collectAsStateWithLifecycle()
+    val folderSizes by AppSettings.folderSizes.collectAsStateWithLifecycle()
 
     Column(
         modifier = Modifier
@@ -145,6 +159,15 @@ fun ExperimentalPage() {
             subtitle = "打开后按文件类型显示彩色图标；关闭后统一使用灰白色图标。默认打开。",
             checked = fileIconColors,
             onCheckedChange = { AppSettings.setFileIconColors(it) }
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        SwitchRow(
+            title = "统计文件夹大小",
+            subtitle = "在列表里显示每个文件夹的递归总大小，并支持按大小排序。" +
+                "需要把子目录整棵树列一遍（SMB/SFTP 上尤其慢，大目录会让列表先转一会儿），" +
+                "所以默认关闭。",
+            checked = folderSizes,
+            onCheckedChange = { AppSettings.setFolderSizes(it) }
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Spacer(Modifier.height(16.dp))
@@ -196,16 +219,18 @@ fun ColorModePage() {
                 Spacer(Modifier.width(4.dp))
                 Column {
                     Text(
-                        text = mode.title,
+                        text = tr(mode.title),
                         fontSize = 15.sp,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = when (mode) {
-                            AppColorMode.SYSTEM -> "跟随手机系统的深色模式自动切换"
-                            AppColorMode.LIGHT -> "始终使用浅色外观"
-                            AppColorMode.DARK -> "始终使用深色外观"
-                        },
+                        text = tr(
+                            when (mode) {
+                                AppColorMode.SYSTEM -> "跟随手机系统的深色模式自动切换"
+                                AppColorMode.LIGHT -> "始终使用浅色外观"
+                                AppColorMode.DARK -> "始终使用深色外观"
+                            }
+                        ),
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -500,15 +525,114 @@ fun ModuleColorPage(module: ColorModule) {
 // ============================================================
 // 复用小部件
 // ============================================================
+/**
+ * 内置键盘设置页：按下震动 + 终端滚动灵敏度。
+ *
+ * 这两项不属于「实验性内容」——震动是手感的一部分，滚动灵敏度是日常操作，
+ * 所以单独开一页放在设置一级菜单。
+ */
+@Composable
+fun BuiltInKeyboardPage() {
+    val vibration by AppSettings.keyVibration.collectAsStateWithLifecycle()
+    val strength by AppSettings.keyVibrationStrength.collectAsStateWithLifecycle()
+    val step by AppSettings.termScrollStep.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+    ) {
+        SwitchRow(
+            title = "按下震动",
+            subtitle = "在内置键盘上按键时给一个短震动。默认打开。",
+            checked = vibration,
+            onCheckedChange = { AppSettings.setKeyVibration(it) }
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (vibration) {
+            SegmentedRow(
+                title = "震动强度",
+                subtitle = "1 最轻，3 最重；默认 2。",
+                selected = strength,
+                range = 1..3,
+                onSelect = { AppSettings.setKeyVibrationStrength(it) }
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = { KeyHaptics.vibrate(context, strength) }) {
+                    Text("试一下震动")
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        SegmentedRow(
+            title = "终端滚动灵敏度",
+            subtitle = "手指滑动多少距离翻一行：1 最灵敏，5 最迟钝；默认 3（约一行高翻一行）。",
+            selected = step,
+            range = 1..5,
+            onSelect = { AppSettings.setTermScrollStep(it) }
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+/** 一排数字档位（1..n），点哪档选哪档。 */
+@Composable
+private fun SegmentedRow(
+    title: String,
+    subtitle: String,
+    selected: Int,
+    range: IntRange,
+    onSelect: (Int) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Text(title, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
+        Spacer(Modifier.height(2.dp))
+        Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (i in range) {
+                val sel = i == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .background(
+                            if (sel) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                            RoundedCornerShape(6.dp)
+                        )
+                        .clickable { onSelect(i) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = i.toString(),
+                        color = if (sel) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 14.sp
+                    )
+                }
+            }
+        }
+    }
+}
 @Composable
 private fun SwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
-) {
-    // 注意：整行**不**可点击。开关必须点到开关本身才生效，
+) {    // 注意：整行**不**可点击。开关必须点到开关本身才生效，
     // 否则用户只是想滚动/看说明时点到这一栏就会误改设置。
     Row(
         modifier = Modifier
@@ -518,13 +642,13 @@ private fun SwitchRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = title,
+                text = tr(title),
                 fontSize = 16.sp,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = subtitle,
+                text = tr(subtitle),
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -549,13 +673,13 @@ private fun NavigationRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = title,
+                text = tr(title),
                 fontSize = 16.sp,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = subtitle,
+                text = tr(subtitle),
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+   备份规则（Android 11 及以下 / full-backup）。
+
+   为什么要排除这几项：
+   - xj_connections：SMB / SFTP 密码是明文存的，allowBackup 打开后会被
+     Auto Backup 和 adb backup 一起带走（云备份里就有明文密码）；
+   - xj_resume / xj_transfer_tasks：断点续传和任务列表里都是远端路径，属于用户数据。
+   其它设置（外观、排序、最近路径、快捷目录）照常备份，换手机不丢偏好。
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="sharedpref" path="xj_connections.xml" />
+    <exclude domain="sharedpref" path="xj_resume.xml" />
+    <exclude domain="sharedpref" path="xj_transfer_tasks.xml" />
 </full-backup-content>

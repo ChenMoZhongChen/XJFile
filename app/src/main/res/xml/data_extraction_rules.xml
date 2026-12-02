@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+   数据提取规则（Android 12 及以上：云备份 + 换机迁移分开配置）。
+
+   和 backup_rules.xml 同样的理由：连接配置里的密码是明文的，
+   不能进云备份，也不跟着「设备到设备」迁移走（用户在新机上重新填一次更安全）。
+   断点续传 / 任务列表里是远端路径，同样不带走。
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="sharedpref" path="xj_connections.xml" />
+        <exclude domain="sharedpref" path="xj_resume.xml" />
+        <exclude domain="sharedpref" path="xj_transfer_tasks.xml" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="sharedpref" path="xj_connections.xml" />
+        <exclude domain="sharedpref" path="xj_resume.xml" />
+        <exclude domain="sharedpref" path="xj_transfer_tasks.xml" />
     </device-transfer>
-    -->
 </data-extraction-rules>

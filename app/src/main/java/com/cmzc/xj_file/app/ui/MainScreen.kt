@@ -107,9 +107,14 @@ import com.cmzc.xj_file.app.core.model.ConnectionType
 import com.cmzc.xj_file.app.core.model.RecentPath
 import com.cmzc.xj_file.app.core.model.ShortcutDir
 import com.cmzc.xj_file.app.core.permission.StoragePermission
+import com.cmzc.xj_file.app.core.settings.AppSettings
+import com.cmzc.xj_file.app.vm.TerminalController
+import com.cmzc.xj_file.app.vm.TerminalTab
 import com.cmzc.xj_file.app.core.transfer.TransferManager
 import com.cmzc.xj_file.app.core.transfer.TransferStatus
+import com.cmzc.xj_file.app.core.transfer.TransferTask
 import com.cmzc.xj_file.app.core.util.Formatters
+import com.cmzc.xj_file.app.core.i18n.tr
 import com.cmzc.xj_file.app.ui.components.TaskDrawer
 import com.cmzc.xj_file.app.ui.components.AppBottomBar
 import com.cmzc.xj_file.app.ui.components.AppDropdownMenu
@@ -203,24 +208,27 @@ private fun MainContent(vm: MainViewModel) {
     val recentPaths by vm.recentPaths.collectAsStateWithLifecycle()
     val shortcutDirs by vm.shortcutDirs.collectAsStateWithLifecycle()
     val lastCreated by vm.lastCreated.collectAsStateWithLifecycle()
-    val conflictState by vm.conflict.collectAsStateWithLifecycle()
-    val activeBatchId by vm.activeBatchId.collectAsStateWithLifecycle()
-    val verifyingBatchId by vm.verifyingBatchId.collectAsStateWithLifecycle()
-    val batchInfos by vm.batchInfos.collectAsStateWithLifecycle()
+    // 冲突处理 / 传输进度弹窗 / 查看页 / 相册 / 编辑器 / PDF 的状态都在 MainOverlays 里收集，
+    // 这里不要再声明：MainContent 的寄存器已经顶到阈值了（见 MainOverlays 的注释）。
     val allTransferTasks by TransferManager.tasks.collectAsStateWithLifecycle()
     val pausedBatches by TransferManager.pausedBatches.collectAsStateWithLifecycle()
     val pausedTasks by TransferManager.pausedTasks.collectAsStateWithLifecycle()
     val pendingOpen by vm.pendingOpen.collectAsStateWithLifecycle()
-    val pendingViewer by vm.pendingViewer.collectAsStateWithLifecycle()
-    val pendingPdf by vm.pendingPdf.collectAsStateWithLifecycle()
-    val pendingEditor by vm.pendingEditor.collectAsStateWithLifecycle()
     val pendingArchive by vm.pendingArchive.collectAsStateWithLifecycle()
     val archiveBusy by vm.archiveBusy.collectAsStateWithLifecycle()
     val archiveProgress by vm.archiveProgress.collectAsStateWithLifecycle()
     val archiveNotice by vm.archiveNotice.collectAsStateWithLifecycle()
-    val archiveTextPreview by vm.archiveTextPreview.collectAsStateWithLifecycle()
     val editorNotice by vm.editorNotice.collectAsStateWithLifecycle()
-    val gallery by vm.gallery.collectAsStateWithLifecycle()
+    // 实验性「统计文件夹大小」：四级数据 —— 开关 / 已算出的值 / 项数 / 正在算的路径
+    val folderSizesEnabled by AppSettings.folderSizes.collectAsStateWithLifecycle()
+    val folderSizes by vm.folderSizes.collectAsStateWithLifecycle()
+    val folderCounts by vm.folderCounts.collectAsStateWithLifecycle()
+    val folderSizePending by vm.folderSizePending.collectAsStateWithLifecycle()
+
+    /** 「发送命令」→ 伪终端：先选 PowerShell/CMD，再进标签页页面。 */
+    var showTerminalPicker by remember { mutableStateOf(false) }
+    var terminalSide by remember { mutableStateOf(PanelSide.LEFT) }
+    var terminal by remember { mutableStateOf<TerminalController?>(null) }
 
     var focusedSide by remember { mutableStateOf(PanelSide.LEFT) }
     /** 光驱行长按：非 null 时弹「打开方式」。Triple = 栏位 / 驱动器 / 目录项 */
@@ -453,6 +461,12 @@ private fun MainContent(vm: MainViewModel) {
                         },
                         onGallery = { vm.openGallery(focusedSide) },
                         onSort = { showSortDialog = true },
+                        // 发送命令：只在焦点栏是 SFTP 时可用（SMB/本地没有 exec 通道）
+                        onShell = {
+                            terminalSide = focusedSide
+                            showTerminalPicker = true
+                        },
+                        shellEnabled = vm.canRunShell(focusedSide),
                         onExtractArchive = if (focusedArchive != null) {
                             { vm.extractArchiveAll() }
                         } else null,
@@ -546,7 +560,11 @@ private fun MainContent(vm: MainViewModel) {
                             onCopyPath = onCopyPath,
                             onDisconnect = { vm.disconnectCurrent(PanelSide.LEFT) },
                             loadThumbnail = { item, size -> vm.loadThumbnail(PanelSide.LEFT, item, size) },
-                            panelKey = "left"
+                            panelKey = "left",
+                            folderSizes = folderSizes,
+                            folderCounts = folderCounts,
+                            folderSizePending = folderSizePending,
+                            folderSizesEnabled = folderSizesEnabled
                         )
                         }
                     }
@@ -620,7 +638,11 @@ private fun MainContent(vm: MainViewModel) {
                             onCopyPath = onCopyPath,
                             onDisconnect = { vm.disconnectCurrent(PanelSide.RIGHT) },
                             loadThumbnail = { item, size -> vm.loadThumbnail(PanelSide.RIGHT, item, size) },
-                            panelKey = "right"
+                            panelKey = "right",
+                            folderSizes = folderSizes,
+                            folderCounts = folderCounts,
+                            folderSizePending = folderSizePending,
+                            folderSizesEnabled = folderSizesEnabled
                         )
                         }
                     }
@@ -787,7 +809,7 @@ private fun MainContent(vm: MainViewModel) {
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = "文件管理器",
+                            text = tr("文件管理器"),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -1005,7 +1027,7 @@ private fun MainContent(vm: MainViewModel) {
                 item {
                     HorizontalDivider()
                     Text(
-                        "连接",
+                        tr("连接"),
                         fontSize = 12.sp,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1327,6 +1349,24 @@ private fun MainContent(vm: MainViewModel) {
                     Text("已选择 ${paths.size} 项", fontSize = 12.sp)
                 }
             },
+            // 左下角「高级」：只在单选时出现，改所有者/组/模式/上下文
+            dismissButton = {
+                if (paths.size == 1) {
+                    val p = paths.first()
+                    val item = focusedState.items.firstOrNull { it.path == p }
+                    TextButton(
+                        onClick = {
+                            showAttrDialog = false
+                            vm.openAdvancedAttr(
+                                side = focusedSide,
+                                path = p,
+                                name = item?.name ?: p.substringAfterLast('/'),
+                                permission = item?.permission,
+                            )
+                        }
+                    ) { Text("高级") }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = { showAttrDialog = false }) { Text("关闭") }
             }
@@ -1510,6 +1550,73 @@ private fun MainContent(vm: MainViewModel) {
         )
     }
 
+    // ===== 最上层的浮层：冲突处理 / 传输进度 / 压缩包文本预览 / 相册 / 查看页 / 编辑器 / PDF =====
+    MainOverlays(
+        vm = vm,
+        transferTasks = allTransferTasks,
+        pausedBatchIds = pausedBatches,
+    )
+
+    // 「发送命令」→ 伪终端：先问用 PowerShell 还是 CMD，再整屏进标签页页面。
+    if (showTerminalPicker) {
+        TerminalShellPickerDialog(
+            onDismiss = { showTerminalPicker = false },
+            onPick = { shell ->
+                terminal?.closeAll()
+                val side = terminalSide
+                val ctrl = TerminalController(
+                    scope = scope,
+                    defaultShell = shell,
+                    openShell = { kind, cols, rows -> vm.openPtyShell(side, cols, rows, kind) },
+                )
+                ctrl.openTab(shell)
+                terminal = ctrl
+                showTerminalPicker = false
+            }
+        )
+    }
+
+    // 伪终端页：整屏盖在最上层。系统返回键退出（标签页状态随页面一起丢弃）。
+    terminal?.let { ctrl ->
+        TerminalScreen(
+            controller = ctrl,
+            onBack = {
+                terminal?.closeAll()
+                terminal = null
+            },
+        )
+    }
+}
+
+/**
+ * 最上层那叠浮层：冲突处理、传输进度、压缩包文本预览、相册、查看页、编辑器、PDF。
+ *
+ * 为什么单独拆一个函数：debug 构建里 D8 不省寄存器，`MainContent` 会用到 260 个寄存器，
+ * 超过 D8 能正确处理的 256 上限，生成的 dex 会把 Composer 当整数用，ART 直接
+ * `VerifyError: register v3 has type Reference: Composer but expected Integer` 闪退。
+ * release 构建同一方法只有 183 个寄存器，所以看不出来。
+ * 这些 state 只有这一段在用，收进来以后 `MainContent` 就降回阈值以下了。
+ * 以后往 `MainContent` 里加东西，注意别再把寄存器顶上去。
+ */
+@Composable
+private fun MainOverlays(
+    vm: MainViewModel,
+    transferTasks: List<TransferTask>,
+    pausedBatchIds: Set<String>,
+) {
+    val context = LocalContext.current
+
+    val conflictState by vm.conflict.collectAsStateWithLifecycle()
+    val activeBatchId by vm.activeBatchId.collectAsStateWithLifecycle()
+    val verifyingBatchId by vm.verifyingBatchId.collectAsStateWithLifecycle()
+    val batchInfos by vm.batchInfos.collectAsStateWithLifecycle()
+    val archiveTextPreview by vm.archiveTextPreview.collectAsStateWithLifecycle()
+    val gallery by vm.gallery.collectAsStateWithLifecycle()
+    val pendingViewer by vm.pendingViewer.collectAsStateWithLifecycle()
+    val pendingEditor by vm.pendingEditor.collectAsStateWithLifecycle()
+    val pendingPdf by vm.pendingPdf.collectAsStateWithLifecycle()
+    val advancedAttr by vm.advancedAttr.collectAsStateWithLifecycle()
+
     // ===== 3C：冲突处理对话框 =====
     conflictState?.let { cs ->
         ConflictDialog(
@@ -1523,7 +1630,7 @@ private fun MainContent(vm: MainViewModel) {
 
     // ===== 传输进度对话框 =====
     activeBatchId?.let { batchId ->
-        val batchTasks = allTransferTasks.filter { it.batchId == batchId }
+        val batchTasks = transferTasks.filter { it.batchId == batchId }
         if (batchTasks.isNotEmpty()) {
             val totalBytes = batchTasks.sumOf { if (it.totalBytes > 0) it.totalBytes else 0L }
             val transferred = batchTasks.sumOf { it.transferred }
@@ -1541,7 +1648,7 @@ private fun MainContent(vm: MainViewModel) {
                 speedBytesPerSec = speed,
                 verifying = verifyingBatchId == batchId,
                 // 弹窗暂停的是「这一批」，不影响别的批次（预览下载不会被连坐）
-                paused = batchId in pausedBatches,
+                paused = batchId in pausedBatchIds,
                 onBackground = { vm.dismissActiveBatchDialog() },
                 onTogglePause = { TransferManager.toggleBatchPause(batchId) },
                 onCancel = { vm.cancelActiveBatch() }
@@ -1622,6 +1729,11 @@ private fun MainContent(vm: MainViewModel) {
             onClose = { vm.closePdf() },
             onOpenSystem = { openCachedFile(context, request.file, request.title) },
         )
+    }
+
+    // 属性 → 高级：所有者 / 组 / 模式 / SELinux 上下文（放在最后一层，盖在属性弹窗上面）
+    advancedAttr?.let { target ->
+        AdvancedAttrDialog(vm = vm, target = target)
     }
 }
 
@@ -1727,7 +1839,7 @@ private fun DrawerItem(
         )
         Spacer(Modifier.width(20.dp))
         Text(
-            text = label,
+            text = tr(label),
             fontSize = 14.sp,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f)
@@ -1756,7 +1868,7 @@ private fun CollapsibleHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            title,
+            tr(title),
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f)

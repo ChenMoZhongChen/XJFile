@@ -59,7 +59,10 @@ object DriveProbe {
         }
         DebugLog.ev(context, "drives.ps1 解析出 ${drives.size} 个盘")
 
-        val refined = refineOptical(context, fs, drives)
+        // 光驱的「真实介质长度」：Explorer 的总大小在换盘/卡盘时会给上一张盘的旧值，
+        // 只按它分档会把数据 CD 判成 DVD（真机踩过），所以这里以驱动器自报的长度为准。
+        val sizedByDrive = refineByLength(context, fs, drives)
+        val refined = refineOptical(context, fs, sizedByDrive)
         // 千年盘（M-DISC）识别：只对真有 DVD/BD 的光驱跑，读盘结构自带超时，失败不影响上面结果
         val withMdisc = attachMdisc(context, fs, refined)
         // 音频 CD 的音轨表：探测阶段顺带拿好，用户点开时就不用再等一趟 SSH
@@ -89,6 +92,79 @@ object DriveProbe {
             Log.e(TAG, "解析 TOC 失败", it)
             null
         }
+    }
+
+    /**
+     * 用驱动器自报的长度纠正 Explorer 的「总大小」。
+     *
+     * **为什么需要这一段**：换盘或驱动卡住时，Explorer 的「总大小」会停留在上一张盘
+     * （真机：数据 CD 后面挂着上一张 DVD 的 2.39 GB），只按这个数分档就会把 CD
+     * 判成 DVD。`media.ps1` 走 `IOCTL_DISK_GET_LENGTH_INFO`，读的是这台驱动器
+     * 当前这张盘的字节数，不是 Shell 缓存。
+     *
+     * 每台光驱一条命令、各自超时：卡住的那台只返回空，不拖累别的盘。
+     */
+    private suspend fun refineByLength(
+        context: Context,
+        fs: SftpFileSystem,
+        drives: List<DriveInfo>,
+    ): List<DriveInfo> {
+        // 只问有介质的光驱；空驱动器上 CreateFile 可能等盘，没必要
+        val targets = drives.filter {
+            it.isOptical && (it.optical != OpticalMedia.NONE || it.sizeBytes > 0)
+        }
+        if (targets.isEmpty()) return drives
+        val byLetter = coroutineScope {
+            targets.map { d ->
+                async(Dispatchers.IO) { d.letter.uppercase() to probeLength(context, fs, d.letter) }
+            }.awaitAll().toMap()
+        }
+        var corrected = 0
+        val out = drives.map { d ->
+            val hit = byLetter[d.letter.uppercase()] ?: return@map d
+            if (hit.len <= 0) return@map d
+            val media = hit.media ?: return@map d.copy(sizeBytes = hit.len)
+            // VIDEO_TS 是 media.ps1 在这张盘上现查的，不再沿用上一张盘的旧标记
+            val videoTs = media == OpticalMedia.DVD_DATA && hit.videoTs
+            val merged = if (videoTs) OpticalMedia.DVD_VIDEO else media
+            if (merged != d.optical || hit.len != d.sizeBytes) corrected++
+            DebugLog.ev(context, "media ${d.letter}: len=${hit.len} media=$merged")
+            d.copy(sizeBytes = hit.len, videoTs = videoTs, optical = merged)
+        }
+        if (corrected > 0) DebugLog.ev(context, "media.ps1 纠正了 $corrected 台光驱的介质")
+        return out
+    }
+
+    private suspend fun probeLength(context: Context, fs: SftpFileSystem, letter: String): MediaHit {
+        val cmd = PcScript.command(context, "media.ps1", "__DRIVES__" to "@('${letter.uppercase()}')")
+        val out = runCatching { fs.exec(cmd, 6_000) }.getOrElse {
+            DebugLog.ev(context, "media $letter 超时/失败：${it.message}")
+            return MediaHit(0, null, false)
+        }
+        return runCatching { parseMedia(out)[letter.uppercase()] }.getOrNull()
+            ?: MediaHit(0, null, false)
+    }
+
+    private class MediaHit(val len: Long, val media: OpticalMedia?, val videoTs: Boolean)
+
+    private fun parseMedia(json: String): Map<String, MediaHit> {
+        val arr = JSONArray(jsonText(json))
+        val map = HashMap<String, MediaHit>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val media = when (o.optString("media", "")) {
+                "cd" -> OpticalMedia.CD
+                "dvd" -> OpticalMedia.DVD_DATA
+                "bd" -> OpticalMedia.BD
+                else -> null
+            }
+            map[o.optString("letter", "").uppercase()] = MediaHit(
+                len = o.optLong("len", 0),
+                media = media,
+                videoTs = o.optBoolean("videoTs", false),
+            )
+        }
+        return map
     }
 
     /**

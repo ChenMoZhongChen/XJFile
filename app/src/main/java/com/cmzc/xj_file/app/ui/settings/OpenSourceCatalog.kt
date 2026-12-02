@@ -30,7 +30,7 @@ object OpenSourceCatalog {
         OpenSourceItem(
             id = "xjfile",
             name = "XJ File（本应用）",
-            version = "6.0.1.180810042",
+            version = "6.2.0.181250281",
             licenseLabel = "MIT License",
             licenseAsset = "xjfile-mit.txt",
             description = "XJ File 自身代码；第三方组件仍适用各自许可证。",
@@ -38,10 +38,10 @@ object OpenSourceCatalog {
             copyright = "Copyright (c) 2026 XJoffice ChenMoZhongChen",
             extraNotice = "XJ File 自身源码以 MIT License 发布。完整源码包已随 APK 提供，" +
                 "可导出后按 README 构建；修改 jcifs-ng 后可重新构建 APK。",
-            sourceAsset = "sources/XJFile-6.0.1.180810042-source.zip",
-            sourceFileName = "XJFile-6.0.1.180810042-source.zip",
-            sourceFileCount = 168,
-            sourceBytes = 581277,
+            sourceAsset = "sources/XJFile-6.2.0.181250281-source.zip",
+            sourceFileName = "XJFile-6.2.0.181250281-source.zip",
+            sourceFileCount = 208,
+            sourceBytes = 1338395,
         ),
     )
 
@@ -182,6 +182,47 @@ object OpenSourceCatalog {
             description = "SMBJ 的日志门面实现。",
             url = "https://www.slf4j.org/",
             copyright = "Copyright (c) 2004-2024 QOS.ch",
+        ),
+        OpenSourceItem(
+            id = "guava",
+            name = "Guava",
+            version = "32.1.3-android",
+            licenseLabel = "Apache License 2.0",
+            licenseAsset = "apache-2.0.txt",
+            description = "Google 的 Java 核心工具库（含 failureaccess 1.0.1）。" +
+                "本项目通过 AndroidX Media3（ExoPlayer）间接使用，不直接调用。",
+            url = "https://github.com/google/guava",
+            copyright = "Copyright (C) The Guava Authors",
+        ),
+        OpenSourceItem(
+            id = "asn-one",
+            name = "ASN.1（asn-one）",
+            version = "0.6.0",
+            licenseLabel = "Apache License 2.0",
+            licenseAsset = "apache-2.0.txt",
+            description = "轻量 ASN.1 编解码库。SMBJ 用它完成 SMB 认证的 SPNEGO 协商，本项目间接使用。",
+            url = "https://github.com/hierynomus/asn-one",
+            copyright = "Copyright (c) Jeroen van Erp",
+        ),
+        OpenSourceItem(
+            id = "mbassador",
+            name = "MBassador",
+            version = "1.3.0",
+            licenseLabel = "MIT License",
+            licenseAsset = "mit.txt",
+            description = "轻量发布/订阅事件总线。SMBJ 内部用它分发事件，本项目间接使用。",
+            url = "https://github.com/bennidi/mbassador",
+            copyright = "Copyright (c) Benjamin Diedrichsen",
+        ),
+        OpenSourceItem(
+            id = "kotlin-stdlib",
+            name = "Kotlin 标准库 / JetBrains Annotations",
+            version = "2.0.21 / 23.0.0",
+            licenseLabel = "Apache License 2.0",
+            licenseAsset = "apache-2.0.txt",
+            description = "Kotlin 运行时标准库与空安全注解，随 APK 分发。",
+            url = "https://kotlinlang.org/",
+            copyright = "Copyright 2010-2024 JetBrains s.r.o.",
         ),
     )
 

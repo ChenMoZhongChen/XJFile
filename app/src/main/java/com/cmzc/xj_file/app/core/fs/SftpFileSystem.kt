@@ -84,6 +84,10 @@ class SftpFileSystem(
         if (password.isNotBlank()) s.setPassword(password)
         // 自用场景，跳过 host key 检查（首次连接会自动接受）
         s.setConfig("StrictHostKeyChecking", "no")
+        // 保活：每 30 秒发一次 SSH 心跳，长时间空闲时不会被路由器/NAT 当成死连接清掉。
+        // 三次没回应才判定断开（约 90 秒），避免网络抖动一下就误杀。
+        s.setServerAliveInterval(30_000)
+        s.setServerAliveCountMax(3)
         s.connect(15000)
         return j to s
     }
@@ -170,9 +174,101 @@ class SftpFileSystem(
     }
 
     /**
+     * 执行一条命令，**原样返回** stdout + stderr + 退出码，不给 UI 抛异常。
+     *
+     * 和 [exec] 的区别：那个是内部探测用的，stdout 为空就直接当失败抛异常；
+     * 「发送命令」页要的是管子里有什么就显示什么（包括 stderr 和退出码）。
+     */
+    suspend fun execCapture(command: String, timeoutMs: Int = 60000): ShellResult =
+        withContext(Dispatchers.IO) {
+            val (_, session) = openSession()
+            var ch: ChannelExec? = null
+            try {
+                val channel = session.openChannel("exec") as ChannelExec
+                ch = channel
+                channel.setCommand(command)
+                val errBuf = java.io.ByteArrayOutputStream()
+                channel.setErrStream(errBuf)
+                val stdout = channel.inputStream
+                channel.connect(timeoutMs)
+                val reader = async(Dispatchers.IO) { stdout.readBytes() }
+                val bytes = try {
+                    withTimeout(timeoutMs.toLong()) { reader.await() }
+                } catch (e: TimeoutCancellationException) {
+                    runCatching { channel.disconnect() }
+                    runCatching { session.disconnect() }
+                    return@withContext ShellResult(
+                        output = "命令执行超时（${timeoutMs / 1000} 秒），已断开远端通道。",
+                        exitCode = -1,
+                        timedOut = true
+                    )
+                }
+                val out = decodeRemote(bytes).trimEnd()
+                val err = decodeRemote(errBuf.toByteArray()).trimEnd()
+                val text = buildString {
+                    if (out.isNotEmpty()) append(out)
+                    if (err.isNotEmpty()) {
+                        if (isNotEmpty()) append('\n')
+                        append(err)
+                    }
+                    if (isEmpty()) append("(无输出)")
+                }
+                // 防止一条 `dir /s C:\` 把几 MB 文本塞进 UI（内存 + 重组都扛不住）
+                val capped = if (text.length > MAX_SHELL_OUTPUT) {
+                    text.take(MAX_SHELL_OUTPUT) + "\n…（输出过长，已截断）"
+                } else {
+                    text
+                }
+                // 刚读完 stdout 时通道往往还没关，exitStatus 会读到 -1。
+                // 给它最多 500ms 收尾，否则每条成功的命令都会显示「退出码 -1」。
+                var waitMs = 0
+                while (!channel.isClosed && waitMs < 500) {
+                    Thread.sleep(20)
+                    waitMs += 20
+                }
+                ShellResult(capped, runCatching { channel.exitStatus }.getOrDefault(-1), false)
+            } finally {
+                runCatching { ch?.disconnect() }
+                runCatching { session.disconnect() }
+            }
+        }
+
+    /**
+     * 打开一条带 PTY 的交互式进程（真终端）。
+     *
+     * 用 **exec + PTY** 而不是 shell 通道：shell 通道会先起服务器默认 shell，
+     * 屏幕上先出现它自己的 banner 和提示符，再出现我们敲的 `powershell.exe` 回显。
+     * exec + PTY 直接把选中的 shell 当进程启动，第一行就是真正的 PowerShell/cmd。
+     *
+     * `setPtyType("xterm-256color")`：让远端知道我们能吃 ANSI 颜色/光标序列。
+     * 流在 connect 之前取：进程一启动就会吐 banner，晚取会丢开头几行。
+     */
+    suspend fun openPtyShell(
+        cols: Int,
+        rows: Int,
+        command: String,
+        timeoutMs: Int = 15000,
+    ): PtyShell? = withContext(Dispatchers.IO) {
+        runCatching {
+            val (_, session) = openSession()
+            val ch = session.openChannel("exec") as com.jcraft.jsch.ChannelExec
+            ch.setPty(true)
+            ch.setPtyType("xterm-256color")
+            ch.setPtySize(cols, rows, cols * 8, rows * 16)
+            ch.setCommand(command)
+            ch.setErrStream(java.io.ByteArrayOutputStream())
+            val inp = ch.inputStream
+            val out = ch.outputStream
+            ch.connect(timeoutMs)
+            PtyShell(ch, session, inp, out)
+        }.getOrElse { null }
+    }
+
+    /**
      * 长驻 exec 通道：把远端命令的 stdout 当**连续字节流**读（音频 CD 用）。
      *
      * 和 [exec] 的区别：那个是一次性收完就断；这里必须让流活着，直到调用方 close()。
+     *
      * 生命周期挂在返回流的 close() 上 —— 关流 = 断通道 = 远端 PowerShell 下次写 stdout
      * 失败退出，不会留下孤儿进程。CD 每次 seek 都要重开一条，所以必须收干净。
      *
@@ -312,6 +408,24 @@ class SftpFileSystem(
         val afterHost = body.substring(slashIdx + 1)
         val cleaned = afterHost.trim('/')
         return if (cleaned.isEmpty()) "/" else "/$cleaned"
+    }
+
+    /**
+     * 给远端 shell 用的真实路径（去掉 `//host` 前缀）。
+     *
+     * 「属性 → 高级」执行 chown/chmod/chcon 时必须用这个，直接传 App 内的
+     * `//host/xxx/` 远端 shell 是不认识的。
+     */
+    fun toRemotePath(path: String): String = parsePath(path)
+
+    /**
+     * 远端输出解码：先按 UTF-8；解出替换字符说明不是 UTF-8（Windows 中文控制台是 GBK/CP936），
+     * 再用 GBK 解一遍。两边都失败就保留 UTF-8 的结果，至少不会丢内容。
+     */
+    private fun decodeRemote(bytes: ByteArray): String {
+        val utf8 = String(bytes, Charsets.UTF_8)
+        if (utf8.indexOf('\uFFFD') < 0) return utf8
+        return runCatching { String(bytes, charset("GBK")) }.getOrDefault(utf8)
     }
 
     /** SFTP 内部路径 /xxx/ → 外部路径 //host/xxx/ */
@@ -648,3 +762,18 @@ class SftpFileSystem(
         }
     }
 }
+
+/**
+ * 一条远端命令的执行结果（「发送命令」页用）。
+ *
+ * [output] 是 stdout + stderr 按顺序拼起来的文本 —— UI 只有一块输出区，
+ * 不再区分两个流；[exitCode] 拿不到时为 -1。
+ */
+data class ShellResult(
+    val output: String,
+    val exitCode: Int,
+    val timedOut: Boolean,
+)
+
+/** 「发送命令」页单次最多显示的字符数，超了截断并注明。 */
+private const val MAX_SHELL_OUTPUT = 200_000

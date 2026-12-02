@@ -63,11 +63,35 @@ SLF4J
 Copyright (c) 2004-2024 QOS.ch
 License: MIT License
 
+Guava
+Copyright (C) The Guava Authors
+License: Apache License 2.0
+Used indirectly through AndroidX Media3 (ExoPlayer); includes the
+failureaccess 1.0.1 module.
+
+ASN.1 (asn-one)
+Copyright (c) Jeroen van Erp
+License: Apache License 2.0
+Used indirectly through SMBJ for SPNEGO/NTLM ASN.1 encoding.
+
+MBassador
+Copyright (c) Benjamin Diedrichsen
+License: MIT License
+Used indirectly through SMBJ as its internal event bus.
+
+Kotlin Standard Library / JetBrains Annotations
+Copyright 2010-2024 JetBrains s.r.o.
+License: Apache License 2.0
+Bundled at runtime: kotlin-stdlib 2.0.21, org.jetbrains:annotations 23.0.0.
+
 构建工具
 
 Kotlin, Gradle, Android Gradle Plugin
 These are build-time tools and are not bundled as runtime components.
 Licenses: Apache License 2.0
+
+注：上面的 Kotlin 编译器和 Gradle / AGP 只在构建期使用；Kotlin 标准库
+（kotlin-stdlib）与 JetBrains Annotations 属于运行时组件，已在上方单独声明。
 
 完整许可证文本
 

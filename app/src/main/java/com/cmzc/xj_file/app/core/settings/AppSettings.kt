@@ -2,6 +2,7 @@ package com.cmzc.xj_file.app.core.settings
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.cmzc.xj_file.app.core.i18n.AppLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,6 +42,11 @@ object AppSettings {
     private const val KEY_M3_PALETTE = "m3_palette"
     private const val KEY_MEDIA_ISOLATION = "media_isolation"
     private const val KEY_FILE_ICON_COLORS = "file_icon_colors"
+    private const val KEY_FOLDER_SIZES = "folder_sizes"
+    private const val KEY_TERM_SCROLL_STEP = "term_scroll_step"
+    private const val KEY_KEY_VIBRATION = "key_vibration"
+    private const val KEY_KEY_VIBRATION_STRENGTH = "key_vibration_strength"
+    private const val KEY_LANGUAGE = "language"
 
     private lateinit var prefs: SharedPreferences
 
@@ -74,6 +80,41 @@ object AppSettings {
     private val _fileIconColors = MutableStateFlow(true)
     val fileIconColors: StateFlow<Boolean> = _fileIconColors.asStateFlow()
 
+    /**
+     * 实验性：统计文件夹的递归总大小。
+     *
+     * 代价是 DFS 遍历整个子目录树（网友算过，这是 I/O 密集的递归聚合），
+     * 所以默认关闭、放在「实验性内容」里，且只在当前目录里算。
+     */
+    private val _folderSizes = MutableStateFlow(false)
+    val folderSizes: StateFlow<Boolean> = _folderSizes.asStateFlow()
+
+    /**
+     * 终端里手指滑动多少才翻一行（1..5）。
+     *
+     * 1 = 最灵敏（滑一点点就翻一行），5 = 最迟钝（要滑一大段才翻一行）。
+     * 默认 3，对应约「一行的高度换一行」。
+     */
+    private val _termScrollStep = MutableStateFlow(3)
+    val termScrollStep: StateFlow<Int> = _termScrollStep.asStateFlow()
+
+    /** 内置键盘按下是否震动。 */
+    private val _keyVibration = MutableStateFlow(true)
+    val keyVibration: StateFlow<Boolean> = _keyVibration.asStateFlow()
+
+    /** 震动强度 1..3（1 最轻）。 */
+    private val _keyVibrationStrength = MutableStateFlow(2)
+    val keyVibrationStrength: StateFlow<Int> = _keyVibrationStrength.asStateFlow()
+
+    /**
+     * 界面显示语言（**只影响外显文字**）。
+     *
+     * 不改变 Android 的 Locale，所以格式化、排序、连接、文件处理全都不受影响；
+     * 只是所有走 [com.cmzc.xj_file.app.core.i18n.tr] 的文字按这张表换语言。
+     */
+    private val _language = MutableStateFlow(AppLanguage.ZH_CN)
+    val language: StateFlow<AppLanguage> = _language.asStateFlow()
+
     /** XjFileApp.onCreate 里调用一次。 */
     fun init(context: Context) {
         if (::prefs.isInitialized) return
@@ -90,6 +131,11 @@ object AppSettings {
         _m3Palette.value = prefs.getBoolean(KEY_M3_PALETTE, false)
         _mediaIsolation.value = prefs.getBoolean(KEY_MEDIA_ISOLATION, true)
         _fileIconColors.value = prefs.getBoolean(KEY_FILE_ICON_COLORS, true)
+        _folderSizes.value = prefs.getBoolean(KEY_FOLDER_SIZES, false)
+        _termScrollStep.value = prefs.getInt(KEY_TERM_SCROLL_STEP, 3).coerceIn(1, 5)
+        _keyVibration.value = prefs.getBoolean(KEY_KEY_VIBRATION, true)
+        _keyVibrationStrength.value = prefs.getInt(KEY_KEY_VIBRATION_STRENGTH, 2).coerceIn(1, 3)
+        _language.value = AppLanguage.fromKey(prefs.getString(KEY_LANGUAGE, AppLanguage.ZH_CN.key))
     }
 
     fun setAnimations(enabled: Boolean) {
@@ -103,6 +149,37 @@ object AppSettings {
         _pullToRefresh.value = enabled
         if (::prefs.isInitialized) {
             prefs.edit().putBoolean(KEY_PULL_REFRESH, enabled).apply()
+        }
+    }
+
+    fun setKeyVibration(enabled: Boolean) {
+        _keyVibration.value = enabled
+        if (::prefs.isInitialized) {
+            prefs.edit().putBoolean(KEY_KEY_VIBRATION, enabled).apply()
+        }
+    }
+
+    fun setKeyVibrationStrength(strength: Int) {
+        val v = strength.coerceIn(1, 3)
+        _keyVibrationStrength.value = v
+        if (::prefs.isInitialized) {
+            prefs.edit().putInt(KEY_KEY_VIBRATION_STRENGTH, v).apply()
+        }
+    }
+
+    /** 改界面显示语言。只影响外显文字，不碰 Locale、不改任何内部机制。 */
+    fun setLanguage(language: AppLanguage) {
+        _language.value = language
+        if (::prefs.isInitialized) {
+            prefs.edit().putString(KEY_LANGUAGE, language.key).apply()
+        }
+    }
+
+    fun setTermScrollStep(step: Int) {
+        val v = step.coerceIn(1, 5)
+        _termScrollStep.value = v
+        if (::prefs.isInitialized) {
+            prefs.edit().putInt(KEY_TERM_SCROLL_STEP, v).apply()
         }
     }
 
@@ -124,6 +201,13 @@ object AppSettings {
         _fileIconColors.value = enabled
         if (::prefs.isInitialized) {
             prefs.edit().putBoolean(KEY_FILE_ICON_COLORS, enabled).apply()
+        }
+    }
+
+    fun setFolderSizes(enabled: Boolean) {
+        _folderSizes.value = enabled
+        if (::prefs.isInitialized) {
+            prefs.edit().putBoolean(KEY_FOLDER_SIZES, enabled).apply()
         }
     }
 
